@@ -174,7 +174,7 @@ func (c *client) Drives(ctx context.Context) ([]files.Drive, error) {
 	if name == "" {
 		name = id
 	}
-	out := []files.Drive{{ID: PersonalDriveID, Name: name, Kind: files.DrivePersonal}}
+	out := []files.Drive{{ID: PersonalDriveID, Name: name, Kind: files.DrivePersonal, OwnerID: id}}
 	for _, r := range rs {
 		switch {
 		case r.Path == "/":

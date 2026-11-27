@@ -30,6 +30,11 @@ type Drive struct {
 	// ReadOnly drives can be browsed and read but not modified (for example
 	// OpenCloud's virtual Shares space). The zero value means writable.
 	ReadOnly bool
+	// OwnerID is the server's stable id of the user the drive belongs to, set
+	// where the drive's id alone does not tell users apart (the "personal" drive
+	// of Nextcloud). It can differ from the name the user signed in with. Empty
+	// otherwise.
+	OwnerID string
 }
 
 // Entry describes a file or folder. Path is cleaned and drive-relative.
