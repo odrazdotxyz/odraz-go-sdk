@@ -6,6 +6,7 @@ import (
 	"io"
 	"sort"
 	"sync"
+	"syscall"
 
 	odraz "github.com/odrazdotxyz/odraz-go-sdk"
 )
@@ -34,6 +35,9 @@ type Adapter struct {
 	// Avatar, if set, returns the signed-in user's profile picture: the image, its content type (image/*) and an
 	// error. ErrNotFound means the user has none. size is a hint in pixels.
 	Avatar func(ctx context.Context, env *Env, size int) (io.ReadCloser, string, error)
+	// HonoursDialControl says that every connection the adapter makes goes
+	// through Env.DialControl. Open refuses WithDialControl for the others.
+	HonoursDialControl bool
 }
 
 var (
@@ -98,6 +102,12 @@ func Open(ctx context.Context, acc Account, store SecretStore, opts ...OpenOptio
 	for _, f := range opts {
 		f(&o)
 	}
+	if o.dial != nil {
+		if !a.HonoursDialControl {
+			return nil, fmt.Errorf("accounts: adapter %q cannot restrict what it dials: %w", acc.Adapter, odraz.ErrUnsupported)
+		}
+		env.DialControl = o.dial
+	}
 	var refresh RefreshFunc
 	if a.Refresh != nil {
 		refresh = a.Refresh(env)
@@ -111,13 +121,27 @@ func Open(ctx context.Context, acc Account, store SecretStore, opts ...OpenOptio
 	return &Handle{Account: acc, Env: env, adapter: a}, nil
 }
 
-type openOptions struct{ refresh RefreshFunc }
+type openOptions struct {
+	refresh RefreshFunc
+	dial    DialControl
+}
 
 // OpenOption customizes Open.
 type OpenOption func(*openOptions)
 
 // WithRefresh overrides the adapter's credential refresh hook.
 func WithRefresh(f RefreshFunc) OpenOption { return func(o *openOptions) { o.refresh = f } }
+
+// DialControl is asked before every connection, with the address that is about
+// to be dialled (after name resolution), as net.Dialer.Control. An error stops
+// the connection and is returned to the caller.
+type DialControl func(network, address string, c syscall.RawConn) error
+
+// WithDialControl restricts what an account may connect to, for example to
+// keep a server that opens user-given endpoints away from internal addresses.
+// The environment's proxy is not used then, as it would be dialled instead of
+// the endpoint. Only adapters with HonoursDialControl accept it.
+func WithDialControl(f DialControl) OpenOption { return func(o *openOptions) { o.dial = f } }
 
 // Adapter returns the adapter description.
 func (h *Handle) Adapter() Adapter { return h.adapter }
@@ -136,8 +160,8 @@ func (h *Handle) DomainFactory(d Domain) (any, error) {
 }
 
 // Validate opens the account and runs the adapter's check.
-func Validate(ctx context.Context, acc Account, store SecretStore) error {
-	h, err := Open(ctx, acc, store)
+func Validate(ctx context.Context, acc Account, store SecretStore, opts ...OpenOption) error {
+	h, err := Open(ctx, acc, store, opts...)
 	if err != nil {
 		return err
 	}

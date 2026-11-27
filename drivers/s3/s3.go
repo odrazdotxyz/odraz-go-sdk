@@ -186,9 +186,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/minio/minio-go/v7"
 	"github.com/minio/minio-go/v7/pkg/credentials"
@@ -226,6 +228,8 @@ func init() {
 		}, accounts.ProxyFields...),
 		Domains:  map[accounts.Domain]any{files.Domain: files.Factory(newClient)},
 		Validate: validate,
+
+		HonoursDialControl: true,
 	})
 }
 
@@ -292,6 +296,19 @@ func (t headerTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	return t.base.RoundTrip(r)
 }
 
+// newTransport is the HTTP transport for the account's endpoint.
+func newTransport(env *accounts.Env) *http.Transport {
+	tr := http.DefaultTransport.(*http.Transport).Clone()
+	tr.TLSClientConfig = env.TLS
+	if env.DialControl != nil {
+		// The timeouts of the default transport's dialer, plus the control.
+		d := &net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second, Control: env.DialControl}
+		tr.DialContext = d.DialContext
+		tr.Proxy = nil
+	}
+	return tr
+}
+
 func newMinio(ctx context.Context, env *accounts.Env, s settings) (*minio.Client, error) {
 	if env.Creds == nil {
 		return nil, fmt.Errorf("s3: account %q has no credentials: %w", env.Account.ID, odraz.ErrAuth)
@@ -303,8 +320,7 @@ func newMinio(ctx context.Context, env *accounts.Env, s settings) (*minio.Client
 	if cr.Username == "" || cr.Password == "" {
 		return nil, fmt.Errorf("s3: account %q needs an access key ID and a secret access key: %w", env.Account.ID, odraz.ErrAuth)
 	}
-	tr := http.DefaultTransport.(*http.Transport).Clone()
-	tr.TLSClientConfig = env.TLS
+	tr := newTransport(env)
 	// Unlike internal/dav this sets no CheckRedirect: minio handles region
 	// redirects itself.
 	var rt http.RoundTripper = tr

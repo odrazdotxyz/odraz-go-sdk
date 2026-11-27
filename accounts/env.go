@@ -52,6 +52,8 @@ type Env struct {
 	Creds   CredentialProvider
 	Headers map[string]string // extra headers for every request
 	TLS     *tls.Config       // nil unless a client certificate is configured
+	// DialControl, if set, must be applied to every connection (WithDialControl).
+	DialControl DialControl
 }
 
 func newEnv(ctx context.Context, acc Account, store SecretStore) (*Env, error) {
