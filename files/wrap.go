@@ -254,6 +254,22 @@ func (c *cleanFS) DeleteIfMatch(ctx context.Context, p, etag string) error {
 	return d.DeleteIfMatch(ctx, p, etag)
 }
 
+// SetFavorite is on every wrapped FS, like DeleteIfMatch: ErrUnsupported for a backend without a favorite flag.
+func (c *cleanFS) SetFavorite(ctx context.Context, p string, on bool) error {
+	p, err := CleanPath(p)
+	if err != nil {
+		return err
+	}
+	if p == "/" {
+		return fmt.Errorf("files: favorite %s: the root cannot be a favorite: %w", p, odraz.ErrInvalidPath)
+	}
+	f, ok := c.in.(Favoriter)
+	if !ok {
+		return fmt.Errorf("files: %s: this drive has no favorites: %w", p, odraz.ErrUnsupported)
+	}
+	return f.SetFavorite(ctx, p, on)
+}
+
 func (c *cleanFS) Capabilities() Capabilities { return c.in.Capabilities() }
 
 // ReadOnly returns an FS that serves reads from inner and rejects every
@@ -310,6 +326,9 @@ func (r *readOnlyFS) Move(_ context.Context, from, _ string, _ bool) error {
 }
 func (r *readOnlyFS) Delete(_ context.Context, p string, _ bool) error   { return roErr("delete", p) }
 func (r *readOnlyFS) DeleteIfMatch(_ context.Context, p, _ string) error { return roErr("delete", p) }
+func (r *readOnlyFS) SetFavorite(_ context.Context, p string, _ bool) error {
+	return roErr("favorite", p)
+}
 func (r *readOnlyFS) Capabilities() Capabilities {
 	c := r.FS.Capabilities()
 	c.ReadOnly, c.AtomicMove, c.ServerSideCopy = true, false, false

@@ -3,6 +3,7 @@ package davfs
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -10,6 +11,7 @@ import (
 
 	odraz "github.com/odrazdotxyz/odraz-go-sdk"
 	"github.com/odrazdotxyz/odraz-go-sdk/accounts"
+	"github.com/odrazdotxyz/odraz-go-sdk/files"
 	"github.com/odrazdotxyz/odraz-go-sdk/internal/dav"
 )
 
@@ -99,5 +101,25 @@ func TestReadHTMLFile(t *testing.T) {
 	b, _ := io.ReadAll(rc)
 	if string(b) != "<p>hi</p>" {
 		t.Errorf("got %q", b)
+	}
+}
+
+func TestPlainWebDAVOffersNoFavorites(t *testing.T) {
+	if _, ok := any(&FS{}).(files.Favoriter); ok {
+		t.Fatal("every WebDAV adapter would claim it")
+	}
+}
+
+func TestListCarriesFavorite(t *testing.T) {
+	fs := newFS(t, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusMultiStatus)
+		fmt.Fprint(w, `<d:multistatus xmlns:d="DAV:" xmlns:oc="http://owncloud.org/ns">`+
+			`<d:response><d:href>/</d:href><d:propstat><d:prop><d:resourcetype><d:collection/></d:resourcetype></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>`+
+			`<d:response><d:href>/a.jpg</d:href><d:propstat><d:prop><oc:favorite>1</oc:favorite></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>`+
+			`<d:response><d:href>/b.jpg</d:href><d:propstat><d:prop><oc:favorite>0</oc:favorite></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>`)
+	})
+	es, err := fs.List(context.Background(), "/")
+	if err != nil || len(es) != 2 || !es[0].Favorite || es[1].Favorite {
+		t.Fatalf("%+v %v", es, err)
 	}
 }
