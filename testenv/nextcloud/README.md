@@ -31,3 +31,13 @@ State lives in tmpfs, so a restart wipes it; run `seed.sh` again.
 ## DELETE with If-Match (probed 2026-11-27)
 
 Nextcloud 35.0.3 **honours** `If-Match`: a stale or made-up ETag is answered 412 and the file stays; the current one deletes (204). The adapter offers `files.ConditionalDeleter`.
+
+## Login Flow v2 (browser login, probed 2026-12-02)
+
+`POST /index.php/login/v2` answers the login address (`/login/v2/flow/<token>`) and a poll endpoint. Nextcloud 35's
+login page is built in the browser, so a script cannot submit it with plain HTTP; `grant-login.mjs` drives a headless
+Chromium through it instead: **Log in**, user and password, **Log in**, **Grant access**, then the page says
+"Account connected". The poll then answers 200 with `server`, `loginName` and `appPassword` (once: later polls are 404).
+`TestRealLoginFlowGrant` runs it when `ODRAZ_TEST_PLAYWRIGHT` names a Playwright (for example
+`../odraz-ui/node_modules/@playwright/test/index.mjs`) and `ODRAZ_TEST_NEXTCLOUD_URL` a server.
+A user can also set `oc:favorite` on a file in a read-only share (PROPPATCH answers 207); it is that user's own flag.

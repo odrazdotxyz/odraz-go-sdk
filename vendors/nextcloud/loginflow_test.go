@@ -9,6 +9,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"os/exec"
 	"strings"
 	"sync"
 	"testing"
@@ -397,5 +399,53 @@ func TestLoginFlowErrorsNeverCarryTheToken(t *testing.T) {
 		if err == nil || strings.Contains(err.Error(), "tok-123") {
 			t.Errorf("%s: %v", name, err)
 		}
+	}
+}
+
+// Real server and a browser: the library's throwaway Nextcloud, and a Playwright with Chromium (ODRAZ_TEST_PLAYWRIGHT
+// is the path of its @playwright/test/index.mjs, for example ../odraz-ui/node_modules/@playwright/test/index.mjs).
+// A headless browser plays the user: it signs in and presses "Grant access" (testenv/nextcloud/grant-login.mjs).
+func TestRealLoginFlowGrant(t *testing.T) {
+	url := realURL(t)
+	pw := os.Getenv("ODRAZ_TEST_PLAYWRIGHT")
+	if pw == "" {
+		t.Skip("ODRAZ_TEST_PLAYWRIGHT not set")
+	}
+	user, pass := "alice", "alice-pass-123"
+	if u := os.Getenv("ODRAZ_TEST_NEXTCLOUD_USER"); u != "" {
+		user, pass = u, os.Getenv("ODRAZ_TEST_NEXTCLOUD_PASSWORD")
+	}
+	c, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	f, err := nextcloud.BeginLogin(c, nil, url, "odraz-go-sdk test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.CommandContext(c, "node", "../../testenv/nextcloud/grant-login.mjs")
+	cmd.Env = append(os.Environ(), "LOGIN_URL="+f.LoginURL, "LOGIN_USER="+user, "LOGIN_PASSWORD="+pass)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("the browser: %v\n%s", err, out)
+	}
+	r, err := f.Wait(c, 500*time.Millisecond)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Server != url || r.LoginName != user || r.AppPassword == "" || r.AppPassword == pass {
+		t.Fatalf("result = %+v", r)
+	}
+	// The app password works, and is not the account password.
+	if err := validate(r.Server, r.LoginName, r.AppPassword); err != nil {
+		t.Errorf("the app password does not work: %v", err)
+	}
+	fs, err := openClient(t, r.Server, r.LoginName, r.AppPassword).OpenDrive(ctx, "personal")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fs.List(ctx, "/"); err != nil {
+		t.Errorf("listing with the app password: %v", err)
+	}
+	// A flow can be collected once: the server forgets it after handing the result over.
+	if _, ok, _ := f.Poll(ctx); ok {
+		t.Error("the same flow handed over a second app password")
 	}
 }
