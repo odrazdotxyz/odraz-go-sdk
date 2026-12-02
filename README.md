@@ -31,7 +31,7 @@ not change existing domains (`files.ForAccount` today, `calendar.ForAccount` lat
 | WebDAV | `drivers/webdav` | files | username + password |
 | S3 | `drivers/s3` | files | access key and secret |
 | OpenCloud | `vendors/opencloud` | files | username + app token, or OIDC browser login |
-| Nextcloud | `vendors/nextcloud` | files | username + app password |
+| Nextcloud | `vendors/nextcloud` | files | username + app password, or browser login (Login Flow v2) |
 
 ## Usage
 

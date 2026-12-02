@@ -12,8 +12,9 @@
 //     own quota, and read-only when the user has no write permission.
 //
 // Sign-in is HTTP Basic with a username and an app password (Settings >
-// Security > Devices & sessions). Browser (OIDC) sign-in needs Nextcloud's
-// user_oidc app and is not part of this adapter yet.
+// Security > Devices & sessions). An app can get one without the user typing
+// it, through the server's own login page: see BeginLogin (Login Flow v2).
+// OIDC sign-in needs Nextcloud's user_oidc app and is not part of this adapter.
 package nextcloud
 
 import (
