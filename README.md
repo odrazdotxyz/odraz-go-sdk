@@ -8,7 +8,7 @@ later other backends through the same types, without knowing the protocol undern
 go get github.com/odrazdotxyz/odraz-go-sdk
 ```
 
-Go 1.26+. Status: **v1 = accounts + files** with a generic WebDAV adapter, an OpenCloud adapter, a Nextcloud adapter and an S3 adapter (tested against MinIO only).
+Go 1.26+. Status: **v1 = accounts + files** with a generic WebDAV adapter, an OpenCloud adapter, a Nextcloud adapter and an S3 adapter (tested against MinIO only). Also: favorites (Nextcloud sets them, OpenCloud lists them) and Nextcloud's browser login (Login Flow v2).
 
 ## Domains
 
