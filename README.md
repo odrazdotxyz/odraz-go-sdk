@@ -66,6 +66,19 @@ err = files.DownloadFile(ctx, fs, "/notes/hello.txt", "/tmp/hello.txt", files.Do
 Which fields a UI must show comes from the adapter, not from the server: `accounts.Adapters()` lists the
 registered adapters, each with its `AuthMethods` (and their `Fields`) and connection `Fields`.
 
+### Favorites
+
+`files.Entry.Favorite` carries the user's own favorite flag where the server keeps one (OpenCloud and Nextcloud list
+it). `files.Favoriter` sets it, and every drive from `files.Wrap` has the method: `ErrUnsupported` where there is no
+flag, `ErrPermission` on a read-only drive. **Nextcloud** can set it. **OpenCloud** lists it but its server refuses to
+set it (HTTP 403 on the rolling image we test against), so setting it is `ErrUnsupported` there for now.
+
+```go
+if err := fs.(files.Favoriter).SetFavorite(ctx, "/Photos/a.jpg", true); errors.Is(err, odraz.ErrUnsupported) {
+    // this server keeps no favorite flag, or will not let it be set
+}
+```
+
 ### S3: an archive-style target
 
 One account is a bucket, or a folder (`prefix`) in it, with a single drive. The compile-checked version is
