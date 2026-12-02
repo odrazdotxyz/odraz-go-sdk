@@ -66,6 +66,25 @@ err = files.DownloadFile(ctx, fs, "/notes/hello.txt", "/tmp/hello.txt", files.Do
 Which fields a UI must show comes from the adapter, not from the server: `accounts.Adapters()` lists the
 registered adapters, each with its `AuthMethods` (and their `Fields`) and connection `Fields`.
 
+### The `/.odraz` conventions (`scaffold`)
+
+Applications that share a drive agree on one reserved folder, `scaffold.Dir` (`/.odraz`), and keep nothing of theirs
+outside it. The `scaffold` packages are optional (an application that imports only `files` gets none of it) and need
+only a `files.FS`, so they work on WebDAV, S3 or a local folder alike:
+
+| Package | What it keeps |
+|---|---|
+| `scaffold/manifest` | `/.odraz/manifest.json`: which folder is the Photos section, and where the drive's archive is. Never overwrites a manifest it cannot read or one from a newer version, and keeps fields it does not know |
+| `scaffold/favorites` | `/.odraz/favorites/<sha256>.json`: one marker per favorite picture, named by its content hash, so two devices never overwrite each other and a moved picture keeps its star |
+| the archive-companion library | `/.odraz/archive/photos/...`: the archive's records and thumbnails |
+
+Whatever is read from the drive is untrusted: a file that is not a valid marker is reported as a `Problem` and ignored.
+
+```go
+err := favorites.Set(ctx, fs, favorites.Marker{SHA256: hash, Path: "/Photos/a.jpg", Size: size})
+hashes, _ := favorites.Hashes(ctx, fs) // one request: every favorite's content hash
+```
+
 ### S3: an archive-style target
 
 One account is a bucket, or a folder (`prefix`) in it, with a single drive. The compile-checked version is
