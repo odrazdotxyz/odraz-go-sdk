@@ -265,11 +265,6 @@ func (f *previewFS) DeleteIfMatch(ctx context.Context, p, etag string) error {
 	return f.DeleteMatching(ctx, p, etag)
 }
 
-// SetFavorite implements files.Favoriter: Nextcloud keeps a per-user favorite flag (oc:favorite).
-func (f *previewFS) SetFavorite(ctx context.Context, p string, on bool) error {
-	return f.MarkFavorite(ctx, p, on)
-}
-
 func (f *previewFS) Preview(ctx context.Context, p string, width, height int) (io.ReadCloser, string, error) {
 	rs, err := f.C.Propfind(ctx, p, 0)
 	if err != nil {

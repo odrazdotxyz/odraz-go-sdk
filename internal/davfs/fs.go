@@ -27,17 +27,11 @@ func (f *FS) Capabilities() files.Capabilities {
 
 func toEntry(r dav.Resource) files.Entry {
 	_, name := files.Split(r.Path)
-	e := files.Entry{Path: r.Path, Name: name, IsDir: r.IsDir, ModTime: r.ModTime, ETag: r.ETag, MimeType: r.ContentType, Favorite: r.Favorite}
+	e := files.Entry{Path: r.Path, Name: name, IsDir: r.IsDir, ModTime: r.ModTime, ETag: r.ETag, MimeType: r.ContentType}
 	if !r.IsDir {
 		e.Size = r.Size
 	}
 	return e
-}
-
-// MarkFavorite sets the favorite flag. It is not called SetFavorite, so that a plain WebDAV FS does not become a
-// files.Favoriter: only an adapter whose server keeps the flag offers it.
-func (f *FS) MarkFavorite(ctx context.Context, p string, on bool) error {
-	return f.C.SetFavorite(ctx, p, on)
 }
 
 func (f *FS) Stat(ctx context.Context, p string) (files.Entry, error) {

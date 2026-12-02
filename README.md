@@ -8,7 +8,7 @@ later other backends through the same types, without knowing the protocol undern
 go get github.com/odrazdotxyz/odraz-go-sdk
 ```
 
-Go 1.26+. Status: **v1 = accounts + files** with a generic WebDAV adapter, an OpenCloud adapter, a Nextcloud adapter and an S3 adapter (tested against MinIO only). Also: favorites (Nextcloud sets them, OpenCloud lists them) and Nextcloud's browser login (Login Flow v2).
+Go 1.26+. Status: **v1 = accounts + files** with a generic WebDAV adapter, an OpenCloud adapter, a Nextcloud adapter and an S3 adapter (tested against MinIO only). Also Nextcloud's browser login (Login Flow v2).
 
 ## Domains
 
@@ -65,19 +65,6 @@ err = files.DownloadFile(ctx, fs, "/notes/hello.txt", "/tmp/hello.txt", files.Do
 
 Which fields a UI must show comes from the adapter, not from the server: `accounts.Adapters()` lists the
 registered adapters, each with its `AuthMethods` (and their `Fields`) and connection `Fields`.
-
-### Favorites
-
-`files.Entry.Favorite` carries the user's own favorite flag where the server keeps one (OpenCloud and Nextcloud list
-it). `files.Favoriter` sets it, and every drive from `files.Wrap` has the method: `ErrUnsupported` where there is no
-flag. **Nextcloud** can set it, also in a read-only share or team folder (the flag is the user's own). **OpenCloud** lists it but its server refuses to
-set it (HTTP 403 on the rolling image we test against), so setting it is `ErrUnsupported` there for now.
-
-```go
-if err := fs.(files.Favoriter).SetFavorite(ctx, "/Photos/a.jpg", true); errors.Is(err, odraz.ErrUnsupported) {
-    // this server keeps no favorite flag, or will not let it be set
-}
-```
 
 ### S3: an archive-style target
 

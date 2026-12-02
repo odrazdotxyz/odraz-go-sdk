@@ -40,4 +40,3 @@ Chromium through it instead: **Log in**, user and password, **Log in**, **Grant 
 "Account connected". The poll then answers 200 with `server`, `loginName` and `appPassword` (once: later polls are 404).
 `TestRealLoginFlowGrant` runs it when `ODRAZ_TEST_PLAYWRIGHT` names a Playwright (for example
 `../odraz-ui/node_modules/@playwright/test/index.mjs`) and `ODRAZ_TEST_NEXTCLOUD_URL` a server.
-A user can also set `oc:favorite` on a file in a read-only share (PROPPATCH answers 207); it is that user's own flag.

@@ -46,9 +46,6 @@ type Entry struct {
 	ModTime  time.Time
 	ETag     string
 	MimeType string
-	// Favorite is the user's own flag, where the backend keeps one (OpenCloud, Nextcloud): false otherwise, so test
-	// for Favoriter to know whether it means anything.
-	Favorite bool
 }
 
 // Capabilities report what a backend can do natively.
@@ -159,12 +156,6 @@ type (
 		// etag, and otherwise keeps it (ErrChanged). A folder, or an empty
 		// etag, is ErrInvalidPath.
 		DeleteIfMatch(ctx context.Context, path, etag string) error
-	}
-	// Favoriter sets or clears the user's favorite flag of a file or folder. An FS made by Wrap or ReadOnly always has
-	// the method and returns ErrUnsupported for a backend without it. The flag is the user's own, so a read-only drive
-	// still passes it on.
-	Favoriter interface {
-		SetFavorite(ctx context.Context, path string, on bool) error
 	}
 	// EditorOpener returns a URL to open the file in a web editor.
 	EditorOpener interface {

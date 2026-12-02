@@ -30,13 +30,12 @@ type Resource struct {
 	Permissions    string // ownCloud/Nextcloud oc:permissions flags (e.g. "RMGDNVCK"); empty if absent
 	FileID         string // oc:fileid: Nextcloud's numeric id, OpenCloud's composite one; empty if absent
 	HasPreview     bool   // Nextcloud nc:has-preview: the server can render a thumbnail
-	Favorite       bool   // oc:favorite is 1 (the user's own flag, on OpenCloud and Nextcloud)
 }
 
 const propfindBody = `<?xml version="1.0" encoding="utf-8"?>
 <d:propfind xmlns:d="DAV:" xmlns:oc="http://owncloud.org/ns" xmlns:nc="http://nextcloud.org/ns"><d:prop>
 <d:resourcetype/><d:getcontentlength/><d:getlastmodified/><d:getetag/><d:getcontenttype/><d:displayname/>
-<d:quota-used-bytes/><d:quota-available-bytes/><nc:mount-type/><oc:permissions/><oc:fileid/><nc:has-preview/><oc:favorite/>
+<d:quota-used-bytes/><d:quota-available-bytes/><nc:mount-type/><oc:permissions/><oc:fileid/><nc:has-preview/>
 </d:prop></d:propfind>`
 
 // Propfind runs PROPFIND with Depth 0 or 1 on a path relative to the base.
@@ -98,7 +97,6 @@ type xmlMultistatus struct {
 				Permissions    string `xml:"permissions"`
 				FileID         string `xml:"fileid"`
 				HasPreview     string `xml:"has-preview"`
-				Favorite       string `xml:"favorite"`
 			} `xml:"prop"`
 		} `xml:"propstat"`
 	} `xml:"response"`
@@ -150,7 +148,6 @@ func ParseMultistatus(data []byte, basePath string) ([]Resource, error) {
 			res.Permissions = firstNonEmpty(res.Permissions, strings.TrimSpace(pr.Permissions))
 			res.FileID = firstNonEmpty(res.FileID, strings.TrimSpace(pr.FileID))
 			res.HasPreview = res.HasPreview || strings.EqualFold(strings.TrimSpace(pr.HasPreview), "true")
-			res.Favorite = res.Favorite || strings.TrimSpace(pr.Favorite) == "1"
 			if n, err := strconv.ParseInt(strings.TrimSpace(pr.QuotaUsed), 10, 64); err == nil {
 				res.QuotaUsed = n
 			}

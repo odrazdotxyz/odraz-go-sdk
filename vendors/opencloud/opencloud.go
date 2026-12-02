@@ -260,10 +260,6 @@ func (c *client) spaceURL(apiURL string) (string, error) {
 // answers 404 for a file type it cannot render (a text file, say).
 type previewFS struct{ *davfs.FS }
 
-// OpenCloud lists the favorite flag (Entry.Favorite) but is not a files.Favoriter: its server answers a PROPPATCH of
-// oc:favorite with 403 (seen on the rolling image, with an app token and with a password), so setting it is
-// ErrUnsupported until a server version allows it.
-
 func (f *previewFS) Preview(ctx context.Context, p string, width, height int) (io.ReadCloser, string, error) {
 	q := url.Values{"preview": {"1"}, "x": {strconv.Itoa(width)}, "y": {strconv.Itoa(height)}, "a": {"1"}, "scalingup": {"0"}}
 	resp, err := f.C.Do(ctx, dav.Request{Method: "GET", URL: f.C.URL(p) + "?" + q.Encode()})
