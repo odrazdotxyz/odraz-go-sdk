@@ -10,6 +10,12 @@
 //	tokens, err := sess.Complete(ctx, callbackURL)
 //	err = oidc.Save(ctx, store, accountID, tokens)
 //
+// On a phone there is no loopback address: register an address of the app's own scheme as the redirect (RFC 8252
+// section 7.1, for example "xyz.odraz.ogram:/oauth2redirect"), open AuthorizationURL in the system browser
+// (ASWebAuthenticationSession on iOS, Custom Tabs on Android), and pass the address the system hands back to
+// Complete. Marshal the Session before opening the browser: the app may be suspended meanwhile, and Resume
+// restores it. The provider's admin registers the client and the redirect once per server.
+//
 // ID tokens are not verified: the tokens are received directly from the
 // provider's token endpoint over TLS (OIDC Core 3.1.3.7), and the resource
 // server validates the access token on every request.

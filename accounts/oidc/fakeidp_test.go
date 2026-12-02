@@ -24,6 +24,7 @@ type fakeIdP struct {
 	IssuerPath string // optional path under the server for the issuer
 	LastAuth   url.Values
 	Refreshes  int
+	tokens     int // calls to the token endpoint
 	AccessTTL  int
 	ClientID   string
 	Redirect   string
@@ -69,6 +70,7 @@ func newFakeIdP(t *testing.T) *fakeIdP {
 		r.ParseForm()
 		f.mu.Lock()
 		defer f.mu.Unlock()
+		f.tokens++
 		fail := func(e string) {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(400)
@@ -107,6 +109,8 @@ func newFakeIdP(t *testing.T) *fakeIdP {
 	})
 	return f
 }
+
+func (f *fakeIdP) tokenCalls() int { f.mu.Lock(); defer f.mu.Unlock(); return f.tokens }
 
 // browse plays the browser: GET the authorization URL and return where the IdP redirected.
 func browse(t *testing.T, authURL string) string {

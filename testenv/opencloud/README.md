@@ -37,7 +37,9 @@ eval "$(testenv/opencloud/seed.sh)"   # fresh instance + app token; exports ODRA
 
 - **Custom client**: `idp.yaml` is mounted into `/etc/opencloud` and registers the SDK's public test client
   `odraz-test` (native, no secret, redirect `http://127.0.0.1` / `http://localhost`, any port). The `clients`
-  list replaces the generated defaults, so the standard clients are repeated in it. An unregistered
+  list replaces the generated defaults, so the standard clients are repeated in it. `ogram` is the phone app's
+  client (native, no secret, redirect `xyz.odraz.ogram:/oauth2redirect`); it is registered here but not yet
+  exercised against this server. An unregistered
   `client_id` is refused at login with `unknown client_id`.
 - **Tokens**: access tokens live **300 s**; refresh tokens work with `offline_access` and are rotated, but are
   stateless, so a rotated-away refresh token keeps working until it expires (other IdPs reject it).

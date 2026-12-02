@@ -225,6 +225,8 @@ acc := accounts.Account{ID: "home", Adapter: "opencloud",
 // accounts.Open(ctx, acc, store) now refreshes tokens automatically.
 ```
 
+- **On a phone** the redirect is an address of the app's own scheme (`xyz.odraz.ogram:/oauth2redirect`), which the
+  provider's admin registers with the client once per server; see the package comment of `accounts/oidc`.
 - **The SDK never opens a browser**; the app does. `sess.Marshal()` / `oidc.Resume` keep a login alive if the
   app is suspended while the user is in the browser. `oidc.NewLoopback()` receives the redirect on
   `127.0.0.1` for desktop apps.
