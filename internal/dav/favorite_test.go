@@ -77,3 +77,41 @@ func TestSetFavoriteUnknownProperty(t *testing.T) {
 		t.Errorf("missing file: %v, want ErrNotFound", err)
 	}
 }
+
+// A server that does not say, in so many words, that the property was set has not set it.
+func TestSetFavoriteNeedsProofOfSuccess(t *testing.T) {
+	const ns = `xmlns:d="DAV:" xmlns:oc="http://owncloud.org/ns"`
+	for name, c := range map[string]struct {
+		code int
+		body string
+	}{
+		"200 with an empty body":           {200, ""},
+		"204":                              {204, ""},
+		"200 with a multistatus":           {200, `<d:multistatus ` + ns + `><d:response><d:propstat><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>`},
+		"an empty multistatus":             {207, `<d:multistatus ` + ns + `/>`},
+		"a response without propstat":      {207, `<d:multistatus ` + ns + `><d:response><d:href>/x</d:href></d:response></d:multistatus>`},
+		"a propstat with an empty status":  {207, `<d:multistatus ` + ns + `><d:response><d:propstat><d:status></d:status></d:propstat></d:response></d:multistatus>`},
+		"a failing status on the response": {207, `<d:multistatus ` + ns + `><d:response><d:href>/x</d:href><d:status>HTTP/1.1 404 Not Found</d:status></d:response></d:multistatus>`},
+		"some other XML":                   {207, `<html/>`},
+		"one propstat fine, one failing":   {207, `<d:multistatus ` + ns + `><d:response><d:propstat><d:status>HTTP/1.1 200 OK</d:status></d:propstat><d:propstat><d:status>HTTP/1.1 424 Failed Dependency</d:status></d:propstat></d:response></d:multistatus>`},
+	} {
+		h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/xml")
+			w.WriteHeader(c.code)
+			io.WriteString(w, c.body)
+		})
+		cl, _ := newClient(t, h, nil)
+		if err := cl.SetFavorite(ctx, "/a.jpg", true); !errors.Is(err, odraz.ErrUnsupported) {
+			t.Errorf("%s: %v, want ErrUnsupported", name, err)
+		}
+	}
+	// And a clean 207 is still success.
+	ok := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(207)
+		io.WriteString(w, `<d:multistatus `+ns+`><d:response><d:href>/x</d:href><d:propstat><d:prop><oc:favorite/></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>`)
+	})
+	cl, _ := newClient(t, ok, nil)
+	if err := cl.SetFavorite(ctx, "/a.jpg", true); err != nil {
+		t.Errorf("clean answer: %v", err)
+	}
+}

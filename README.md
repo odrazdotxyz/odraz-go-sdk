@@ -70,7 +70,7 @@ registered adapters, each with its `AuthMethods` (and their `Fields`) and connec
 
 `files.Entry.Favorite` carries the user's own favorite flag where the server keeps one (OpenCloud and Nextcloud list
 it). `files.Favoriter` sets it, and every drive from `files.Wrap` has the method: `ErrUnsupported` where there is no
-flag, `ErrPermission` on a read-only drive. **Nextcloud** can set it. **OpenCloud** lists it but its server refuses to
+flag. **Nextcloud** can set it, also in a read-only share or team folder (the flag is the user's own). **OpenCloud** lists it but its server refuses to
 set it (HTTP 403 on the rolling image we test against), so setting it is `ErrUnsupported` there for now.
 
 ```go

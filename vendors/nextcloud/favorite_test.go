@@ -79,17 +79,21 @@ func TestFavoriteRoundTrip(t *testing.T) {
 	}
 }
 
-func TestFavoriteOnTeamFolderWithoutWriteRights(t *testing.T) {
+// The flag is the user's own: it can be set in a team folder they cannot write to.
+func TestFavoriteInAReadOnlyTeamFolder(t *testing.T) {
 	srv := newFavServer(t)
 	fs, err := openClient(t, srv.URL, "alice", "x").OpenDrive(ctx, "team:Handbook")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := fs.(files.Favoriter).SetFavorite(ctx, "/a.jpg", true); !errors.Is(err, odraz.ErrPermission) {
-		t.Errorf("got %v, want ErrPermission", err)
+	if !fs.Capabilities().ReadOnly {
+		t.Fatal("the team folder should be read-only")
 	}
-	if srv.patch != 0 {
-		t.Errorf("the server saw %d PROPPATCH", srv.patch)
+	if err := fs.(files.Favoriter).SetFavorite(ctx, "/a.jpg", true); err != nil {
+		t.Errorf("got %v", err)
+	}
+	if srv.patch != 1 {
+		t.Errorf("the server saw %d PROPPATCH, want 1", srv.patch)
 	}
 }
 

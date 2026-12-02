@@ -326,9 +326,16 @@ func (r *readOnlyFS) Move(_ context.Context, from, _ string, _ bool) error {
 }
 func (r *readOnlyFS) Delete(_ context.Context, p string, _ bool) error   { return roErr("delete", p) }
 func (r *readOnlyFS) DeleteIfMatch(_ context.Context, p, _ string) error { return roErr("delete", p) }
-func (r *readOnlyFS) SetFavorite(_ context.Context, p string, _ bool) error {
-	return roErr("favorite", p)
+
+// SetFavorite is the user's own flag, not a change to the drive (Nextcloud lets a user star a file in a read-only
+// share), so a read-only drive passes it on, and says ErrUnsupported where the backend keeps no such flag.
+func (r *readOnlyFS) SetFavorite(ctx context.Context, p string, on bool) error {
+	if f, ok := r.FS.(Favoriter); ok {
+		return f.SetFavorite(ctx, p, on)
+	}
+	return fmt.Errorf("files: %s: this drive has no favorites: %w", p, odraz.ErrUnsupported)
 }
+
 func (r *readOnlyFS) Capabilities() Capabilities {
 	c := r.FS.Capabilities()
 	c.ReadOnly, c.AtomicMove, c.ServerSideCopy = true, false, false

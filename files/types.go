@@ -160,8 +160,9 @@ type (
 		// etag, is ErrInvalidPath.
 		DeleteIfMatch(ctx context.Context, path, etag string) error
 	}
-	// Favoriter sets or clears the user's favorite flag of a file or folder. An FS made by Wrap always has the method
-	// and returns ErrUnsupported for a backend without it; one made by ReadOnly returns ErrPermission.
+	// Favoriter sets or clears the user's favorite flag of a file or folder. An FS made by Wrap or ReadOnly always has
+	// the method and returns ErrUnsupported for a backend without it. The flag is the user's own, so a read-only drive
+	// still passes it on.
 	Favoriter interface {
 		SetFavorite(ctx context.Context, path string, on bool) error
 	}

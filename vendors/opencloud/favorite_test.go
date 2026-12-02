@@ -78,8 +78,8 @@ func TestFavoriteInTheReadOnlySharesSpace(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := fs.(files.Favoriter).SetFavorite(ctx, "/a.jpg", true); !errors.Is(err, odraz.ErrPermission) {
-		t.Errorf("got %v, want ErrPermission", err)
+	if err := fs.(files.Favoriter).SetFavorite(ctx, "/a.jpg", true); !errors.Is(err, odraz.ErrUnsupported) {
+		t.Errorf("got %v, want ErrUnsupported (OpenCloud cannot set the flag)", err)
 	}
 	if srv.patch != 0 {
 		t.Errorf("the server saw %d PROPPATCH", srv.patch)

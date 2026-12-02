@@ -2,6 +2,7 @@ package nextcloud_test
 
 import (
 	"context"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -27,14 +28,24 @@ type loginServer struct {
 	ua     string
 	polls  int
 	// what the server advertises, to be bent by a test
-	login, poll string
-	begin       func(w http.ResponseWriter) bool // answers Begin itself if it returns true
-	appPassword string
+	login, poll  string
+	begin        func(w http.ResponseWriter) bool // answers Begin itself if it returns true
+	appPassword  string
+	serverField  string // what the poll answer says the server is
+	pollStatuses []int  // answers for the first polls: an HTTP status, or -1 for an HTML page
+	pollAlways   int
+	pollRedirect string
 }
 
 func newLoginServer(t *testing.T, prefix string) *loginServer {
+	return startLoginServer(t, prefix, false)
+}
+
+func newLoginServerTLS(t *testing.T) *loginServer { return startLoginServer(t, "", true) }
+
+func startLoginServer(t *testing.T, prefix string, tls bool) *loginServer {
 	s := &loginServer{prefix: prefix, appPassword: "pw-1"}
-	s.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		switch {
@@ -54,13 +65,37 @@ func newLoginServer(t *testing.T, prefix string) *loginServer {
 			fmt.Fprintf(w, `{"poll":{"token":"tok-123","endpoint":%q},"login":%q}`, poll, login)
 		case r.Method == "POST" && r.URL.Path == prefix+"/index.php/login/v2/poll":
 			s.polls++
+			if s.pollRedirect != "" {
+				w.Header().Set("Location", s.pollRedirect)
+				w.WriteHeader(http.StatusTemporaryRedirect)
+				return
+			}
+			if s.pollAlways != 0 {
+				w.WriteHeader(s.pollAlways)
+				return
+			}
+			if len(s.pollStatuses) > 0 {
+				code := s.pollStatuses[0]
+				s.pollStatuses = s.pollStatuses[1:]
+				if code == -1 {
+					w.Header().Set("Content-Type", "text/html")
+					io.WriteString(w, "<html>sign in to the wifi</html>")
+				} else {
+					w.WriteHeader(code)
+				}
+				return
+			}
 			r.ParseForm()
 			if r.PostForm.Get("token") != "tok-123" || !s.done {
 				w.WriteHeader(404)
 				return
 			}
 			w.Header().Set("Content-Type", "application/json")
-			fmt.Fprintf(w, `{"server":%q,"loginName":"alice","appPassword":%q}`, s.URL+prefix+"/", s.appPassword)
+			server := s.serverField
+			if server == "" {
+				server = s.URL + prefix + "/"
+			}
+			fmt.Fprintf(w, `{"server":%q,"loginName":"alice","appPassword":%q}`, server, s.appPassword)
 		case r.URL.Path == prefix+"/ocs/v2.php/cloud/user":
 			if u, p, _ := r.BasicAuth(); u != "alice" || p != "pw-1" {
 				w.WriteHeader(401)
@@ -71,7 +106,12 @@ func newLoginServer(t *testing.T, prefix string) *loginServer {
 		default:
 			w.WriteHeader(404)
 		}
-	}))
+	})
+	if tls {
+		s.Server = httptest.NewTLSServer(handler)
+	} else {
+		s.Server = httptest.NewServer(handler)
+	}
 	t.Cleanup(s.Close)
 	return s
 }
@@ -232,5 +272,130 @@ func TestRealLoginFlowBegins(t *testing.T) {
 	}
 	if _, ok, err := g.Poll(ctx); ok || err != nil {
 		t.Errorf("resumed: ok=%v err=%v", ok, err)
+	}
+}
+
+// ---- from the final review ----
+
+func TestLoginFlowUsesTheAddressTheUserGave(t *testing.T) {
+	srv := newLoginServer(t, "")
+	srv.serverField = "http://internal.example/" // a proxy that does not rewrite the server's own idea of its address
+	f, _ := nextcloud.BeginLogin(ctx, nil, srv.URL+"/", "app")
+	srv.finish()
+	r, ok, err := f.Poll(ctx)
+	if err != nil || !ok || r.Server != srv.URL {
+		t.Fatalf("Server = %q (ok=%v err=%v), want %q", r.Server, ok, err, srv.URL)
+	}
+	data, _ := f.Marshal()
+	g, err := nextcloud.ResumeLogin(data, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r, ok, _ := g.Poll(ctx); !ok || r.Server != srv.URL {
+		t.Errorf("after resuming: %q", r.Server)
+	}
+}
+
+func TestLoginFlowRefusesDowngradeAndForeignRedirects(t *testing.T) {
+	// An https server must not send the poll over plain http.
+	tls := newLoginServerTLS(t)
+	tls.poll = "http://" + strings.TrimPrefix(tls.URL, "https://") + "/index.php/login/v2/poll"
+	if _, err := nextcloud.BeginLogin(ctx, tls.Client(), tls.URL, "app"); !errors.Is(err, odraz.ErrBlockedByProxy) {
+		t.Errorf("downgrade: %v, want ErrBlockedByProxy", err)
+	}
+	// The same host with its default port written out is the same host.
+	ok := newLoginServer(t, "")
+	if _, err := nextcloud.BeginLogin(ctx, nil, ok.URL, "app"); err != nil {
+		t.Fatal(err)
+	}
+	// A redirect to another host must not carry the request there.
+	var elsewhere int
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { elsewhere++ }))
+	defer other.Close()
+	srv := newLoginServer(t, "")
+	srv.begin = func(w http.ResponseWriter) bool {
+		w.Header().Set("Location", other.URL+"/index.php/login/v2")
+		w.WriteHeader(http.StatusTemporaryRedirect)
+		return true
+	}
+	if _, err := nextcloud.BeginLogin(ctx, nil, srv.URL, "app"); err == nil {
+		t.Error("a redirect to another host was followed")
+	}
+	srv2 := newLoginServer(t, "")
+	f, _ := nextcloud.BeginLogin(ctx, nil, srv2.URL, "app")
+	srv2.pollRedirect = other.URL + "/poll"
+	if _, _, err := f.Poll(ctx); err == nil {
+		t.Error("the poll followed a redirect to another host")
+	}
+	if elsewhere != 0 {
+		t.Errorf("the other host received %d requests", elsewhere)
+	}
+}
+
+func TestLoginFlowHTML404IsNotANextcloud(t *testing.T) {
+	srv := newLoginServer(t, "")
+	srv.begin = func(w http.ResponseWriter) bool {
+		w.Header().Set("Content-Type", "text/html")
+		w.WriteHeader(404)
+		io.WriteString(w, "<html><body>404 Not Found (nginx)</body></html>")
+		return true
+	}
+	if _, err := nextcloud.BeginLogin(ctx, nil, srv.URL, "app"); !errors.Is(err, odraz.ErrNotFound) {
+		t.Errorf("got %v, want ErrNotFound", err)
+	}
+}
+
+func TestLoginFlowWaitRidesOutTransientFailures(t *testing.T) {
+	srv := newLoginServer(t, "")
+	f, _ := nextcloud.BeginLogin(ctx, nil, srv.URL, "app")
+	srv.pollStatuses = []int{503, 429, -1} // a proxy that is down, a rate limit, a captive portal's page
+	go func() { time.Sleep(150 * time.Millisecond); srv.finish() }()
+	c0, cancel0 := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel0()
+	r, err := f.Wait(c0, 10*time.Millisecond)
+	if err != nil || r.LoginName != "alice" {
+		t.Fatalf("Wait: %+v %v", r, err)
+	}
+	// If it never recovers the caller learns why, not only that time ran out.
+	srv2 := newLoginServer(t, "")
+	f2, _ := nextcloud.BeginLogin(ctx, nil, srv2.URL, "app")
+	srv2.pollAlways = 503
+	c, cancel := context.WithTimeout(ctx, 150*time.Millisecond)
+	defer cancel()
+	_, err = f2.Wait(c, 10*time.Millisecond)
+	if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "503") {
+		t.Errorf("got %v, want a deadline error that mentions HTTP 503", err)
+	}
+}
+
+func TestLoginFlowWaitStopsOnAnUntrustedCertificate(t *testing.T) {
+	tls := newLoginServerTLS(t)
+	f, err := nextcloud.BeginLogin(ctx, tls.Client(), tls.URL, "app")
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, _ := f.Marshal()
+	g, _ := nextcloud.ResumeLogin(data, nil)             // the default client does not trust the test certificate
+	c, cancel := context.WithTimeout(ctx, 3*time.Second) // a failing Wait would otherwise never end
+	defer cancel()
+	start := time.Now()
+	_, err = g.Wait(c, 10*time.Millisecond)
+	var bad x509.UnknownAuthorityError
+	if err == nil || !errors.As(err, &bad) || time.Since(start) > 2*time.Second {
+		t.Errorf("got %v after %v, want an immediate certificate error", err, time.Since(start))
+	}
+}
+
+func TestLoginFlowErrorsNeverCarryTheToken(t *testing.T) {
+	for name, set := range map[string]func(*loginServer){
+		"login url on another host": func(s *loginServer) { s.login = "http://evil.example/login/v2/flow/tok-123?x=tok-123" },
+		"poll url on another host":  func(s *loginServer) { s.poll = "http://evil.example/login/v2/poll/tok-123" },
+	} {
+		srv := newLoginServer(t, "")
+		set(srv)
+		_, err := nextcloud.BeginLogin(ctx, nil, srv.URL, "app")
+		if err == nil || strings.Contains(err.Error(), "tok-123") {
+			t.Errorf("%s: %v", name, err)
+		}
 	}
 }

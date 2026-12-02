@@ -2,11 +2,14 @@ package nextcloud
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"mime"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -29,29 +32,67 @@ import (
 // revoked. A login must be finished within about twenty minutes of beginning.
 
 // LoginFlow is one login attempt. It can be saved with Marshal while the user is in the browser (the app may be
-// suspended) and restored with ResumeLogin. It holds no secret: the token only identifies the attempt.
+// suspended) and restored with ResumeLogin.
+//
+// Treat it as a secret until the login is over: whoever holds the Token can poll and receive the app password the
+// moment the user grants access. Keep a marshalled flow in the keychain, not in ordinary files or logs, and delete
+// it when Wait returns. No error of this package contains the token.
 type LoginFlow struct {
 	LoginURL     string `json:"login_url"`     // open this in a browser
 	PollEndpoint string `json:"poll_endpoint"` // where the result appears
 	Token        string `json:"token"`
+	ServerURL    string `json:"server_url"` // the address the user gave: LoginResult.Server
 
 	hc *http.Client
 }
 
 // LoginResult is what a finished flow hands over.
 type LoginResult struct {
-	Server      string // the server's address, without a trailing slash
+	Server      string // the address given to BeginLogin, without a trailing slash (not what the server says it is)
 	LoginName   string
 	AppPassword string
 }
 
-var errTransport = errors.New("nextcloud: login flow: the server could not be reached")
+// errTransient marks a failure worth waiting out: no connection, a proxy that is down, a rate limit, a captive portal.
+var errTransient = errors.New("nextcloud: login flow: the server could not be reached for now")
 
+// loginClient is a copy of hc (or a default client) that follows redirects only within the same host and never from
+// https to http, so that the poll token and the app password cannot be sent elsewhere.
 func loginClient(hc *http.Client) *http.Client {
+	var c http.Client
 	if hc != nil {
-		return hc
+		c = *hc
+	} else {
+		c = http.Client{Timeout: 30 * time.Second}
 	}
-	return &http.Client{Timeout: 30 * time.Second}
+	c.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if len(via) >= 5 {
+			return errors.New("nextcloud: login flow: too many redirects")
+		}
+		if !sameServer(via[0].URL, req.URL) {
+			return fmt.Errorf("%w: the login flow was redirected to %s", odraz.ErrBlockedByProxy, req.URL.Host)
+		}
+		return nil
+	}
+	return &c
+}
+
+// sameServer reports whether b is the server a is: the same host and port (default ports spelled out or not), and
+// not plain http where a was https.
+func sameServer(a, b *url.URL) bool {
+	port := func(u *url.URL) string {
+		if p := u.Port(); p != "" {
+			return p
+		}
+		if strings.EqualFold(u.Scheme, "https") {
+			return "443"
+		}
+		return "80"
+	}
+	if strings.EqualFold(a.Scheme, "https") && !strings.EqualFold(b.Scheme, "https") {
+		return false
+	}
+	return strings.EqualFold(a.Hostname(), b.Hostname()) && port(a) == port(b)
 }
 
 // BeginLogin starts a login on the server. appName is shown to the user in the browser and in their device list.
@@ -80,14 +121,15 @@ func BeginLogin(ctx context.Context, hc *http.Client, serverURL, appName string)
 	case status != http.StatusOK:
 		return nil, fmt.Errorf("nextcloud: login flow: the server answered HTTP %d", status)
 	}
-	f := &LoginFlow{LoginURL: out.Login, PollEndpoint: out.Poll.Endpoint, Token: out.Poll.Token, hc: hc}
+	f := &LoginFlow{LoginURL: out.Login, PollEndpoint: out.Poll.Endpoint, Token: out.Poll.Token, ServerURL: strings.TrimRight(su.String(), "/"), hc: hc}
 	if f.Token == "" {
 		return nil, errors.New("nextcloud: login flow: the server sent no token")
 	}
 	for _, u := range []string{f.LoginURL, f.PollEndpoint} {
 		pu, err := url.Parse(u)
-		if err != nil || (pu.Scheme != "http" && pu.Scheme != "https") || !strings.EqualFold(pu.Host, su.Host) {
-			return nil, fmt.Errorf("%w: the login flow points to %q, not to the server", odraz.ErrBlockedByProxy, redactURL(u))
+		if err != nil || (pu.Scheme != "http" && pu.Scheme != "https") || !sameServer(su, pu) {
+			// not even the path: it holds the token
+			return nil, fmt.Errorf("%w: the server's login flow points to %s, not to the server", odraz.ErrBlockedByProxy, hostOf(u))
 		}
 	}
 	return f, nil
@@ -99,7 +141,7 @@ func (f *LoginFlow) Marshal() ([]byte, error) { return json.Marshal(f) }
 // ResumeLogin restores a flow saved with Marshal.
 func ResumeLogin(data []byte, hc *http.Client) (*LoginFlow, error) {
 	var f LoginFlow
-	if err := json.Unmarshal(data, &f); err != nil || f.Token == "" || f.PollEndpoint == "" || f.LoginURL == "" {
+	if err := json.Unmarshal(data, &f); err != nil || f.Token == "" || f.PollEndpoint == "" || f.LoginURL == "" || f.ServerURL == "" {
 		return nil, errors.New("nextcloud: invalid saved login")
 	}
 	f.hc = hc
@@ -119,32 +161,44 @@ func (f *LoginFlow) Poll(ctx context.Context) (LoginResult, bool, error) {
 		return LoginResult{}, false, err
 	case status == http.StatusNotFound:
 		return LoginResult{}, false, nil
+	case status >= 500 || status == http.StatusTooManyRequests:
+		return LoginResult{}, false, fmt.Errorf("%w: HTTP %d", errTransient, status)
 	case status != http.StatusOK:
 		return LoginResult{}, false, fmt.Errorf("nextcloud: login flow: the server answered HTTP %d", status)
 	case out.LoginName == "" || out.AppPassword == "":
 		return LoginResult{}, false, errors.New("nextcloud: login flow: the server finished the login without an app password")
 	}
-	return LoginResult{Server: strings.TrimRight(out.Server, "/"), LoginName: out.LoginName, AppPassword: out.AppPassword}, true, nil
+	// Not out.Server: behind a proxy that does not rewrite it, the server may name an internal or plain-http address.
+	return LoginResult{Server: f.ServerURL, LoginName: out.LoginName, AppPassword: out.AppPassword}, true, nil
 }
 
-// Wait polls every interval (a second if zero) until the user has finished, ctx ends (its error is returned) or the
-// server answers with a failure. A moment without a connection, as on a phone, does not end it.
+// Wait polls every interval (a second if zero) until the user has finished, ctx ends or the server answers with
+// something that will not get better. A moment without a connection, a proxy that is down, a rate limit or a
+// captive portal's page does not end it; if it never recovers, the error returned when ctx ends says what was wrong
+// (it still matches ctx.Err()). An untrusted certificate or an unknown host ends it at once.
 func (f *LoginFlow) Wait(ctx context.Context, every time.Duration) (LoginResult, error) {
 	if every <= 0 {
 		every = time.Second
 	}
 	t := time.NewTicker(every)
 	defer t.Stop()
+	var last error
 	for {
 		r, ok, err := f.Poll(ctx)
-		switch {
-		case ok:
+		if ok {
 			return r, nil
-		case err != nil && !errors.Is(err, errTransport):
-			return LoginResult{}, err
+		}
+		if err != nil && ctx.Err() == nil { // an error caused by ctx ending is not "the last problem"
+			if !errors.Is(err, errTransient) && !errors.Is(err, odraz.ErrBlockedByProxy) {
+				return LoginResult{}, err
+			}
+			last = err
 		}
 		select {
 		case <-ctx.Done():
+			if last != nil {
+				return LoginResult{}, fmt.Errorf("%w (the last problem: %v)", ctx.Err(), last)
+			}
 			return LoginResult{}, ctx.Err()
 		case <-t.C:
 		}
@@ -166,15 +220,23 @@ func postJSON(ctx context.Context, hc *http.Client, endpoint, userAgent string, 
 	}
 	resp, err := hc.Do(req)
 	if err != nil {
-		if ctx.Err() != nil {
+		switch {
+		case ctx.Err() != nil:
 			return 0, ctx.Err()
+		case errors.Is(err, odraz.ErrBlockedByProxy):
+			return 0, err
+		case permanent(err):
+			return 0, fmt.Errorf("nextcloud: login flow: %w", errors.Unwrap(err))
 		}
-		return 0, fmt.Errorf("%w: %v", errTransport, err)
+		return 0, fmt.Errorf("%w: %v", errTransient, err)
 	}
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if resp.StatusCode == http.StatusNotFound {
+		return resp.StatusCode, nil // a web server's own HTML 404 means "no Nextcloud here" too
+	}
 	if isHTMLBody(resp.Header.Get("Content-Type"), body) {
-		return 0, fmt.Errorf("%w: %s returned an HTML page", odraz.ErrBlockedByProxy, redactURL(endpoint))
+		return 0, fmt.Errorf("%w: %s returned an HTML page", odraz.ErrBlockedByProxy, hostOf(endpoint))
 	}
 	if resp.StatusCode == http.StatusOK {
 		if err := json.Unmarshal(body, out); err != nil {
@@ -184,13 +246,24 @@ func postJSON(ctx context.Context, hc *http.Client, endpoint, userAgent string, 
 	return resp.StatusCode, nil
 }
 
-// redactURL keeps scheme, host and path of a URL in a message, never its query or user info.
-func redactURL(u string) string {
+// hostOf names a URL by its host alone, for messages: the path and query of the login URLs hold the token.
+func hostOf(u string) string {
 	pu, err := url.Parse(u)
-	if err != nil {
+	if err != nil || pu.Host == "" {
 		return "(invalid address)"
 	}
-	return pu.Scheme + "://" + pu.Host + pu.Path
+	return pu.Scheme + "://" + pu.Host
+}
+
+// permanent reports a failure that waiting does not cure: a certificate that is not trusted, or a host that does not
+// exist.
+func permanent(err error) bool {
+	var cv *tls.CertificateVerificationError
+	var ua x509.UnknownAuthorityError
+	var he x509.HostnameError
+	var ci x509.CertificateInvalidError
+	var dns *net.DNSError
+	return errors.As(err, &cv) || errors.As(err, &ua) || errors.As(err, &he) || errors.As(err, &ci) || (errors.As(err, &dns) && dns.IsNotFound)
 }
 
 func isHTMLBody(ct string, body []byte) bool {

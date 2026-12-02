@@ -50,14 +50,19 @@ func TestWrapWithoutFavoriterIsUnsupported(t *testing.T) {
 	}
 }
 
-func TestReadOnlyRefusesFavorite(t *testing.T) {
+// A favorite is the user's own flag, not a change to the drive: a read-only drive passes it on (Nextcloud lets a
+// user star a file in a read-only share), and says ErrUnsupported where the backend keeps no such flag.
+func TestReadOnlyPassesTheUsersOwnFavoriteOn(t *testing.T) {
 	inner := &favFS{FS: memfs.New()}
-	for name, fs := range map[string]files.FS{"readonly": files.ReadOnly(inner), "readonly+wrap": files.ReadOnly(files.Wrap(inner))} {
-		if err := fs.(files.Favoriter).SetFavorite(ctx, "/a.jpg", true); !errors.Is(err, odraz.ErrPermission) {
-			t.Errorf("%s: %v, want ErrPermission", name, err)
+	for name, fs := range map[string]files.FS{"readonly+wrap": files.ReadOnly(files.Wrap(inner)), "wrap+readonly": files.Wrap(files.ReadOnly(inner))} {
+		inner.n = 0
+		if err := fs.(files.Favoriter).SetFavorite(ctx, "/a/../b.jpg", true); err != nil || inner.n != 1 || inner.path != "/b.jpg" {
+			t.Errorf("%s: %v (calls %d, path %q)", name, err, inner.n, inner.path)
 		}
 	}
-	if inner.n != 0 {
-		t.Errorf("the backend was called %d times", inner.n)
+	for name, fs := range map[string]files.FS{"readonly": files.ReadOnly(memfs.New()), "readonly+wrap": files.ReadOnly(files.Wrap(memfs.New()))} {
+		if err := fs.(files.Favoriter).SetFavorite(ctx, "/a.jpg", true); !errors.Is(err, odraz.ErrUnsupported) {
+			t.Errorf("%s without a flag: %v, want ErrUnsupported", name, err)
+		}
 	}
 }
